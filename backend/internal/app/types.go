@@ -63,6 +63,7 @@ type TaskInstance struct {
 }
 
 type AccountOut struct {
+	WWA                     report    `json:"wwa,omitempty"`
 	AccountID               int       `json:"account_id"`
 	ID                      string    `json:"id"`
 	PhoneNumber             *string   `json:"phone_number"`
@@ -91,6 +92,7 @@ type EnergyOut struct {
 }
 
 type DashboardAccountOut struct {
+	WWA                     report     `json:"wwa"`
 	AccountID               int        `json:"account_id"`
 	ID                      string     `json:"id"`
 	Abbr                    string     `json:"abbr"`

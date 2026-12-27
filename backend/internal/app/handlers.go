@@ -223,6 +223,11 @@ func (a *App) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	now := a.now()
+	reports, err := a.reports(ctx, a.resetDay(now))
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
 	out := make([]AccountOut, 0)
 	for rows.Next() {
 		account, err := scanAccount(rows)
@@ -230,7 +235,9 @@ func (a *App) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		out = append(out, a.accountPayload(account, now))
+		item := a.accountPayload(account, now)
+		item.WWA = reports[account.AccountID]
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -377,8 +384,8 @@ func (a *App) updateAccount(w http.ResponseWriter, r *http.Request, account Acco
 		remark = COALESCE($6, remark),
 		tacet = COALESCE($7, tacet),
 		is_active = COALESCE($8, is_active),
-		full_waveplate_at = $9,
-		full_waveplate_crystal = $10,
+		full_waveplate_at = CASE WHEN $11 THEN $9 ELSE full_waveplate_at END, energy_at=CASE WHEN $11 THEN clock_timestamp() ELSE energy_at END, energy_source=CASE WHEN $11 THEN 'manual' ELSE energy_source END,
+		full_waveplate_crystal = CASE WHEN $11 THEN $10 ELSE full_waveplate_crystal END,
 		updated_at = now()
 	WHERE account_id = $1
 	RETURNING account_id, id, abbr, nickname, phone_number, remark, tacet, full_waveplate_at, full_waveplate_crystal, is_active, created_at, updated_at`
@@ -392,7 +399,7 @@ func (a *App) updateAccount(w http.ResponseWriter, r *http.Request, account Acco
 		nullableString(input.Tacet),
 		input.IsActive,
 		account.FullWaveplateAt,
-		account.FullWaveplateCrystal,
+		account.FullWaveplateCrystal, needsEnergyRevision,
 	)
 	updated, err := scanAccount(row)
 	if err != nil {
@@ -1022,7 +1029,7 @@ func (a *App) setEnergy(w http.ResponseWriter, r *http.Request, account Account)
 	}
 	ctx, cancel := a.withTimeout(r)
 	defer cancel()
-	row := a.db.QueryRowContext(ctx, `UPDATE accounts SET full_waveplate_at = $2, full_waveplate_crystal = $3, updated_at = now()
+	row := a.db.QueryRowContext(ctx, `UPDATE accounts SET full_waveplate_at = $2, full_waveplate_crystal = $3, energy_at=clock_timestamp(),energy_source='manual', updated_at = now()
 		WHERE account_id = $1
 		RETURNING account_id, id, abbr, nickname, phone_number, remark, tacet, full_waveplate_at, full_waveplate_crystal, is_active, created_at, updated_at`,
 		account.AccountID, account.FullWaveplateAt, account.FullWaveplateCrystal)
@@ -1109,7 +1116,7 @@ func (a *App) changeEnergy(w http.ResponseWriter, r *http.Request, account Accou
 		return
 	}
 	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx, `UPDATE accounts SET full_waveplate_at = $2, full_waveplate_crystal = $3, updated_at = now()
+	row := tx.QueryRowContext(ctx, `UPDATE accounts SET full_waveplate_at = $2, full_waveplate_crystal = $3, energy_at=clock_timestamp(),energy_source='manual', updated_at = now()
 		WHERE account_id = $1
 		RETURNING account_id, id, abbr, nickname, phone_number, remark, tacet, full_waveplate_at, full_waveplate_crystal, is_active, created_at, updated_at`,
 		account.AccountID, account.FullWaveplateAt, account.FullWaveplateCrystal)
@@ -1308,12 +1315,26 @@ func (a *App) handleDashboardAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 
+	reports, err := a.reports(ctx, today)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
 	out := make([]DashboardAccountOut, 0, len(accounts))
 	for _, account := range accounts {
 		currentWP, currentCrystal := currentResourcesFromFullTime(account.FullWaveplateAt, account.FullWaveplateCrystal, now)
 		toFullSeconds := secondsToWaveplateFullFromFullTime(account.FullWaveplateAt, now)
 		toFull := (toFullSeconds + 59) / 60
 		accountFlags := flagsMap[account.AccountID]
+		report := reports[account.AccountID]
+		for key := range report.Done {
+			if accountFlags[key] == "" {
+				if accountFlags == nil {
+					accountFlags = map[string]string{}
+				}
+				accountFlags[key] = "done"
+			}
+		}
 		dailyTaskStatus := defaultStatus(accountFlags["daily_task"])
 		dailyNestStatus := defaultStatus(accountFlags["daily_nest"])
 		dailySmallRunStatus := defaultStatus(accountFlags["daily_small_run"])
@@ -1330,7 +1351,7 @@ func (a *App) handleDashboardAccounts(w http.ResponseWriter, r *http.Request) {
 			runningStartedAt = &started
 		}
 		counts := taskCounts[account.AccountID]
-		out = append(out, DashboardAccountOut{
+		out = append(out, DashboardAccountOut{WWA: report,
 			AccountID:               account.AccountID,
 			ID:                      account.ID,
 			Abbr:                    account.Abbr,

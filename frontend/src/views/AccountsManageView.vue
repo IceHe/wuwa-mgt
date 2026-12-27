@@ -35,6 +35,7 @@
                 <span class="phone-tail-text">{{ phoneTail(acc.phone_number) }}</span>
                 <span> / </span>
                 <span class="nickname-text">{{ acc.nickname }}</span>
+                <span v-if="acc.wwa?.Status">WWA · {{ acc.wwa.Status }} · 今日消耗 {{ acc.wwa.Spent }}</span>
               </div>
             </td>
             <td>

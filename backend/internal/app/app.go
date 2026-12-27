@@ -104,6 +104,7 @@ func (a *App) Run(port int) error {
 }
 
 func (a *App) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/v1/wwa/daily-runs/{run}", a.dispatchMethod("PUT", a.syncRun))
 	mux.HandleFunc("/healthz", a.handleHealthz)
 	mux.HandleFunc("/auth/ping", a.handleAuthPing)
 
@@ -382,6 +383,12 @@ func (a *App) validateTokenByAuthService(ctx context.Context, token string) (boo
 		return false, "auth service unavailable"
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 401 {
+		return false, "invalid token"
+	}
+	if resp.StatusCode == 403 {
+		return false, "forbidden"
+	}
 	var data struct {
 		Valid  bool   `json:"valid"`
 		Reason string `json:"reason"`
@@ -393,6 +400,9 @@ func (a *App) validateTokenByAuthService(ctx context.Context, token string) (boo
 		return true, ""
 	}
 	reason := strings.TrimSpace(data.Reason)
+	if strings.Contains(strings.ToLower(reason), "permission") {
+		return false, "forbidden"
+	}
 	if reason == "" {
 		reason = "forbidden"
 	}
@@ -490,6 +500,10 @@ func (a *App) runMigrations(ctx context.Context) error {
 			is_active = COALESCE(is_active, TRUE),
 			created_at = COALESCE(created_at, now()),
 			updated_at = COALESCE(updated_at, now())`,
+		`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS energy_at timestamptz, ADD COLUMN IF NOT EXISTS energy_source text DEFAULT 'manual'`,
+		`UPDATE accounts SET energy_at=updated_at WHERE energy_at IS NULL`,
+		`CREATE TABLE IF NOT EXISTS wwa_runs(run_id text PRIMARY KEY, account_id integer REFERENCES accounts(account_id) ON DELETE CASCADE, revision bigint NOT NULL, snapshot jsonb NOT NULL, first_day date NOT NULL,last_day date NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS wwa_days ON wwa_runs(last_day)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS ix_accounts_id ON accounts (id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS ix_accounts_abbr ON accounts (abbr)`,
 		`CREATE TABLE IF NOT EXISTS account_checkins (

@@ -30,6 +30,18 @@
           <span class="account-divider">/</span>
           <span class="nickname-text">{{ account.nickname }}</span>
           <span v-if="allDoneRow" class="all-done-badge">✓</span>
+          <details v-if="account.wwa?.Status" @click.stop>
+            <summary>WWA · {{ account.wwa.Status }} · 今日消耗 {{ account.wwa.Spent }}</summary>
+            <div>本周游园通关 {{ account.wwa.Wins }} / 失败 {{ account.wwa.Failures }} · 周本剩余 {{ account.wwa.Left ?? "未知" }}</div>
+            <div v-for="(count, name) in account.wwa.Claims" :key="name">{{ name }} × {{ count }} · {{ account.wwa.Costs[name] }} 体力</div>
+            <div>已清理 {{ Object.keys(account.wwa.Cleared).join("、") || "—" }}</div>
+            <template v-for="(item, index) in account.wwa.Details" :key="index">
+              <div v-if="item.Kind === 'settlement'">
+                目标 {{ item.Targets?.join("、") }} · 待确认 {{ item.Pending?.filter(x => !account.wwa.Cleared[x]).join("、") }}
+                · 未解锁 {{ item.Locked?.filter(x => !account.wwa.Cleared[x]).join("、") }}
+              </div>
+            </template>
+          </details>
         </div>
       </div>
     </td>
