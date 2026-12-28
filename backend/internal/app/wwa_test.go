@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -29,6 +30,9 @@ func TestWWASync(t *testing.T) {
 	mux := http.NewServeMux()
 	a.registerRoutes(mux)
 	now := a.now().Add(-time.Minute)
+	if !a.resetDay(now).Equal(a.resetDay(a.now())) {
+		now = a.now()
+	}
 	s := snapshot{Tail: "00Ab", At: now, Status: "started", Revision: 1}
 	send := func(id string, code int, reason string) {
 		data, _ := json.Marshal(s)
@@ -78,13 +82,41 @@ func TestWWASync(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
+	// A manual check-in takes precedence even when WWA confirms every target.
+	for _, status := range []string{"done", "skipped"} {
+		body := bytes.NewBufferString(`{"flag_key":"daily_nest","status":"` + status + `"}`)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/accounts/by-id/123/checkins", body))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/dashboard/accounts", nil))
+		var rows []DashboardAccountOut
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(rows, func(row DashboardAccountOut) bool { return row.AccountID == c.AccountID })
+		if index < 0 {
+			t.Fatal("missing dashboard account")
+		}
+		row := rows[index]
+		if row.DailyNestStatus != status || row.DailyTaskStatus != "todo" ||
+			row.WWA.Spent != 120 || row.WWA.Claims["tacet/A"] != 2 || row.CurrentWaveplate != 77 {
+			t.Fatal(row)
+		}
+	}
 	monday := time.Date(2025, 1, 6, 4, 0, 0, 0, loc)
 	s.At = monday
 	s.Events = []event{{At: monday.Add(-time.Second), Kind: "boss", Name: "B", Cost: 60}, {At: monday, Kind: "training", Name: "C", Cost: 40}, {At: monday.Add(-time.Second), Kind: "tour_win", Full: new(bool)}}
+	s.Events = append(s.Events,
+		event{At: monday.Add(-time.Second), Kind: "settlement", Targets: []string{"old"}, Cleared: []string{"old"}},
+		event{At: monday, Kind: "settlement", Targets: []string{"new"}},
+	)
 	send("c", 200, "unknown")
 	for i, want := range []int{60, 40} {
 		records, err := a.reports(context.Background(), a.resetDay(monday.Add(time.Duration(i-1)*time.Second)))
-		if err != nil || records[c.AccountID].Spent != want || records[c.AccountID].Wins != 1-i {
+		if err != nil || records[c.AccountID].Done["daily_nest"] != (i == 0) || records[c.AccountID].Spent != want || records[c.AccountID].Wins != 1-i {
 			t.Fatal(records, err)
 		}
 	}

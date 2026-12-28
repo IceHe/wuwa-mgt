@@ -30,19 +30,23 @@
           <span class="account-divider">/</span>
           <span class="nickname-text">{{ account.nickname }}</span>
           <span v-if="allDoneRow" class="all-done-badge">✓</span>
-          <details v-if="account.wwa?.Status" @click.stop>
-            <summary>WWA · {{ account.wwa.Status }} · 今日消耗 {{ account.wwa.Spent }}</summary>
-            <div>本周游园通关 {{ account.wwa.Wins }} / 失败 {{ account.wwa.Failures }} · 周本剩余 {{ account.wwa.Left ?? "未知" }}</div>
-            <div v-for="(count, name) in account.wwa.Claims" :key="name">{{ name }} × {{ count }} · {{ account.wwa.Costs[name] }} 体力</div>
-            <div>已清理 {{ Object.keys(account.wwa.Cleared).join("、") || "—" }}</div>
-            <template v-for="(item, index) in account.wwa.Details" :key="index">
-              <div v-if="item.Kind === 'settlement'">
-                目标 {{ item.Targets?.join("、") }} · 待确认 {{ item.Pending?.filter(x => !account.wwa.Cleared[x]).join("、") }}
-                · 未解锁 {{ item.Locked?.filter(x => !account.wwa.Cleared[x]).join("、") }}
-              </div>
-            </template>
-          </details>
         </div>
+        <details v-if="log" class="wwa-log" @click.stop>
+          <summary>WWA · {{ log.status }} · 今日消耗 {{ account.wwa.Spent }} 体力</summary>
+          <div v-for="claim in log.claims" :key="claim.key">
+            {{ claim.label }} × {{ claim.count }} · {{ claim.cost }} 体力
+          </div>
+          <template v-if="log.settlement">
+            <details v-if="log.settlement.cleared">
+              <summary>{{ log.settlement.progress }}</summary>
+              <div>已清理 {{ log.settlement.cleared }}</div>
+            </details>
+            <div v-else>{{ log.settlement.progress }}</div>
+            <div v-if="log.settlement.pending">待确认 {{ log.settlement.pending }}</div>
+            <div v-if="log.settlement.locked">未解锁 {{ log.settlement.locked }}</div>
+          </template>
+          <div v-if="log.weekly">本周 {{ log.weekly }}</div>
+        </details>
       </div>
     </td>
     <td>
@@ -196,6 +200,7 @@ import {
   WAVEPLATE_RECOVERY_SECONDS,
   deriveEnergySnapshot,
 } from '../utils/energy'
+import { formatWWA } from '../utils/wwa'
 import { renderInlineMarkdown } from '../utils/markdown'
 
 const props = defineProps({
@@ -207,6 +212,8 @@ const props = defineProps({
   highlighted: { type: Boolean, default: false },
   clockNowMs: { type: Number, required: true },
 })
+
+const log = computed(() => formatWWA(props.account.wwa))
 
 const emit = defineEmits([
   'toggle-highlight',
@@ -415,3 +422,28 @@ onUnmounted(() => {
   if (copyResetTimer) clearTimeout(copyResetTimer)
 })
 </script>
+
+<style scoped>
+.wwa-log {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: min(300px, 78vw);
+}
+
+.wwa-log summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.wwa-log[open] {
+  padding-left: 10px;
+  border-left: 2px solid currentColor;
+}
+
+.wwa-log details > div {
+  padding-left: 1em;
+}
+</style>
